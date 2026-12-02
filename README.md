@@ -88,6 +88,7 @@ The frontend expects the API at `http://localhost:8000`. Set `VITE_API_URL` if i
 
 ## Deploy online (Vercel)
 
-The frontend is configured for Vercel SPA routing in `frontend/vercel.json`. Since the project currently uses a separate FastAPI backend, deploy the frontend on Vercel and the API on Render, with Supabase Postgres as the database. A custom domain is not required; Vercel supplies a `*.vercel.app` address. Follow `VERCEL_DEPLOYMENT.md` for the exact steps and environment variables.
+The frontend is configured for Vercel SPA routing in `frontend/vercel.json`. Since the project currently uses a separate FastAPI backend, deploy the frontend and FastAPI API as separate Vercel projects, with Supabase Postgres as the database. A custom domain is not required; Vercel supplies a `*.vercel.app` address. Follow `VERCEL_DEPLOYMENT.md` for the exact steps and environment variables.
 
 The interface is branded for **Sri Ramachandra Faculty of Engineering & Technology**. No college email domain is assumed; add an approved domain only after the college confirms it.
+
