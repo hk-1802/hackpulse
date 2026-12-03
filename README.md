@@ -5,10 +5,10 @@ A working MVP for a college hackathon discovery portal. The platform admin publi
 ## Included
 
 - Student accounts; only admins can publish hackathon listings.
-- Admin dashboard for publishing events and reviewing pending listings.
-- Public discovery feed with compact event cards, search, category and mode filters.
-- Students submit name, email and phone before full event details are shown. HackPulse generates a unique interest ID and stores the submission for admin review.
-- Full event details and the external registration link are shown after the interest form is submitted.
+- Admin dashboard for student interest; event listings can be published, edited, and deleted in the organiser studio.
+- Public discovery feed with compact event cards, search, a mode filter, and sorting by event date, name, or student interest submissions.
+- Students see full event details after opening a card. They submit name, email, phone and student ID only when they choose to continue to the external registration site.
+- Admins can edit or delete any hackathon. Deletion also removes that event's student interest records.
 - Engagement analytics: views and registration-link clicks.
 - Optional engagement attribution remains off unless a student explicitly opts in. Only platform admins can view contact details submitted through the interest form.
 - Responsive dark UI for desktop and mobile.
@@ -65,12 +65,12 @@ The frontend expects the API at `http://localhost:8000`. Set `VITE_API_URL` if i
 1. Create the first admin using the setup endpoint above.
 2. Log in as the admin and open `/organiser` to publish a hackathon. Admin-published events appear on the student home page immediately.
 3. Open `/explore` as a student and select a hackathon card.
-4. Submit the student interest form to view full details and receive a generated HackPulse ID.
-5. Use the external registration button to continue to the event site.
+4. Open a card to view full details.
+5. Use the external registration button, submit the student interest form, and continue to the event site.
 
 ## Important behaviour and limitations
 
-- Student interest submissions contain contact details and are visible to platform admins. The form explains this before submission and generates the unique ID; do not collect school, government, or other sensitive identifiers.
+- Student interest submissions contain contact details and a student ID and are visible only to platform admins. The form explains this before submission, at the external-registration step.
 - HackPulse records external registration-link clicks but cannot confirm that a student completed registration on the external event site.
 - Email verification, password reset emails, file uploads, CSV export, notifications, and production hosting are not configured in this MVP. Poster images are currently supplied as image URLs.
 - For production, configure HTTPS, a strong random `SECRET_KEY`, a real college admin email/password, backups, rate limiting, email verification, and your college's privacy/retention policy. Do not use the demo credentials in production.
@@ -79,17 +79,15 @@ The frontend expects the API at `http://localhost:8000`. Set `VITE_API_URL` if i
 ## API overview
 
 - `POST /api/auth/login`, `GET /api/auth/me` (admin login only; account creation is disabled)
-- `GET /api/hackathons`, `GET /api/hackathons/{id}`
-- `POST /api/hackathons/{id}/interest`, `GET /api/hackathons/{id}`
-- `GET /api/hackathons/{id}/go`
-- `POST /api/organiser/hackathons`, `GET /api/organiser/hackathons` (admin only)
+- `GET /api/hackathons`, `GET /api/hackathons/{id}` (external URL is withheld until the interest form is submitted)
+- `POST /api/hackathons/{id}/interest`, `GET /api/hackathons/{id}/go` (registration continuation requires the interest token)
+- `POST`, `GET`, `PUT`, `DELETE /api/organiser/hackathons` (admin only)
 - `GET /api/admin/interests`
 - `GET /api/organiser/hackathons/{id}/analytics` (admin only)
-- `GET /api/admin/pending`, `POST /api/admin/hackathons/{id}/{approve|reject}`
 
 ## Deploy online (Vercel)
 
-The frontend is configured for Vercel SPA routing in `frontend/vercel.json`. Since the project currently uses a separate FastAPI backend, deploy the frontend and FastAPI API as separate Vercel projects, with Supabase Postgres as the database. A custom domain is not required; Vercel supplies a `*.vercel.app` address. Follow `VERCEL_DEPLOYMENT.md` for the exact steps and environment variables.
+The root `vercel.json` configures the frontend and FastAPI backend as one Vercel Services project, with Supabase Postgres as the database. A custom domain is not required; Vercel supplies a `*.vercel.app` address. Follow `VERCEL_DEPLOYMENT.md` for the setup steps and environment variables.
 
 The interface is branded for **Sri Ramachandra Faculty of Engineering & Technology**. No college email domain is assumed; add an approved domain only after the college confirms it.
 

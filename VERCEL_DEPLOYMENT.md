@@ -1,43 +1,35 @@
-# HackPulse deployment: Vercel + Supabase
+# Deploy HackPulse as one Vercel project
 
-HackPulse uses a React/Vite frontend, a FastAPI backend, and Supabase Postgres. Deploy the frontend and API as separate Vercel projects from this GitHub repository. No Render service is needed.
+HackPulse is configured as one Vercel Services project. The frontend and FastAPI backend build from their own directories and share one deployment URL. Requests under `/api/` go to FastAPI; other requests go to the Vite frontend. The root `vercel.json` defines the services and routing.
 
-## 1. Create the Supabase database
+## Import the project
 
-1. Create a Supabase project and open **Project Settings > Database**.
-2. Copy a Postgres connection string suitable for serverless hosting (Supavisor session pooler is a good default for a Python API deployed on Vercel).
-3. In the connection string, use the `postgresql+psycopg://` scheme required by this backend. Keep the password private. Do not put it in frontend variables or commit it to GitHub.
-4. The API creates the app tables when it starts. The database will start empty.
+1. Import `hk-1802/hackpulse` in Vercel as one project.
+2. Keep the Root Directory at `./` (the repository root).
+3. Choose the **Services** application preset when prompted. Do not import the frontend or backend as separate projects for this setup.
+4. Add the environment variables below, then deploy.
 
-## 2. Deploy the FastAPI backend on Vercel
+## Environment variables
 
-1. In Vercel, import `hk-1802/hackpulse` as a new project.
-2. Set **Root Directory** to `backend` and deploy. Vercel detects the FastAPI app in `app/main.py` and installs packages from `requirements.txt`.
-3. Add these environment variables to the API project (Production, and Preview if you use preview deployments):
-   - `DATABASE_URL`: the Supabase Postgres URI using `postgresql+psycopg://`.
-   - `SECRET_KEY`: a long, random secret. Generate one in your password manager or with a secure random generator; do not reuse the demo value.
-   - `CORS_ORIGINS`: the exact frontend URL, for example `https://your-frontend.vercel.app` (no trailing slash).
-   - `ADMIN_EMAIL`: your platform administrator email.
-   - `ADMIN_PASSWORD`: a unique password of at least 12 characters.
-   - `ADMIN_SETUP_SECRET`: a separate, long random secret.
-4. Redeploy the API after setting the variables. Copy its Vercel deployment URL.
+Set these for the Vercel project:
 
-## 3. Deploy the frontend on Vercel
+- `DATABASE_URL`: Supabase Postgres URI using the `postgresql+psycopg://` scheme. Use the Supavisor session pooler when needed for IPv4 compatibility.
+- `SECRET_KEY`: a long, random secret.
+- `ADMIN_EMAIL`: the first platform admin's email.
+- `ADMIN_PASSWORD`: the first platform admin's password (at least 12 characters; this is checked by the one-time seed endpoint).
+- `ADMIN_SETUP_SECRET`: a separate, long, random setup secret.
+- `CORS_ORIGINS`: optional for the same-domain Services setup. The API defaults to localhost, but same-origin browser requests do not require CORS. If you later use a separate frontend domain, set this to that exact origin.
 
-1. Import the same GitHub repository as another Vercel project.
-2. Set **Root Directory** to `frontend`. Use the Vite preset, build command `npm run build`, and output directory `dist`.
-3. Add `VITE_API_URL` set to the API project's Vercel URL (no trailing slash).
-4. Deploy, then copy the frontend URL. Add that exact URL to the API project's `CORS_ORIGINS` and redeploy the API.
+Never put database credentials or other secrets in frontend variables or commit them to GitHub. `VITE_API_URL` is not needed for the combined deployment: production frontend requests use the same origin, and `/api/` is routed to the backend.
 
-## 4. Create the first administrator
+## Create the first admin
 
-After the API is deployed, call this endpoint once, replacing the API URL and setup secret:
+After the deployment is ready, call this endpoint once, replacing the deployment URL and setup secret:
 
-`POST https://YOUR-API-URL/api/admin/seed-admin?secret=YOUR_ADMIN_SETUP_SECRET`
+`POST https://YOUR-DEPLOYMENT-URL/api/admin/seed-admin?secret=YOUR_ADMIN_SETUP_SECRET`
 
-Do not share the setup secret. Then sign in using the `ADMIN_EMAIL` and `ADMIN_PASSWORD` configured on the API project.
+Keep the setup secret private. Then sign in with the configured `ADMIN_EMAIL` and `ADMIN_PASSWORD`. The admin page can create additional admin accounts.
 
 ## College identity and privacy
 
-The public-facing UI is branded for **Sri Ramachandra Faculty of Engineering & Technology**. No college email domain is assumed or enforced yet. Confirm the approved email domain and privacy notice before inviting students. The interest form stores student contact details and the generated HackPulse ID for platform admins to review. A registration-link click is not proof of completed registration on Unstop/Devfolio/Google Forms.
-
+The public-facing UI is branded for **Sri Ramachandra Faculty of Engineering & Technology**. No college email domain is assumed or enforced yet. Confirm the approved email domain and privacy notice before inviting students. Student interest forms store contact details and the student ID they provide for platform admins. A registration-link click does not confirm registration on the external event site.

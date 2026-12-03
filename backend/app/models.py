@@ -36,6 +36,7 @@ class Hackathon(Base):
     created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     owner = relationship("User")
     events = relationship("Engagement", back_populates="hackathon", cascade="all, delete-orphan")
+    interests = relationship("HackathonInterest", back_populates="hackathon", cascade="all, delete-orphan")
 
 class Engagement(Base):
     __tablename__ = "engagements"
@@ -56,6 +57,7 @@ class HackathonInterest(Base):
     student_name: Mapped[str] = mapped_column(String(120))
     email: Mapped[str] = mapped_column(String(255), index=True)
     phone: Mapped[str] = mapped_column(String(40))
+    student_unique_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     consented_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    hackathon = relationship("Hackathon")
+    hackathon = relationship("Hackathon", back_populates="interests")
