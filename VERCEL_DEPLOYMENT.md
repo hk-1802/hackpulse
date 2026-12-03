@@ -39,5 +39,5 @@ Do not share the setup secret. Then sign in using the `ADMIN_EMAIL` and `ADMIN_P
 
 ## College identity and privacy
 
-The public-facing UI is branded for **Sri Ramachandra Faculty of Engineering & Technology**. No college email domain is assumed or enforced yet. Confirm the approved email domain and privacy notice before inviting students. Student-level engagement attribution is opt-in; organisers receive aggregate analytics rather than named browsing histories. A registration-link click is not proof of completed registration on Unstop/Devfolio/Google Forms.
+The public-facing UI is branded for **Sri Ramachandra Faculty of Engineering & Technology**. No college email domain is assumed or enforced yet. Confirm the approved email domain and privacy notice before inviting students. The interest form stores student contact details and the generated HackPulse ID for platform admins to review. A registration-link click is not proof of completed registration on Unstop/Devfolio/Google Forms.
 

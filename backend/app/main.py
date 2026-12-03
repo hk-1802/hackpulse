@@ -1,12 +1,14 @@
-import os
-from fastapi import FastAPI, Depends, HTTPException, Query
+import os, hashlib, secrets, uuid
+from dotenv import load_dotenv
+load_dotenv()
+from fastapi import FastAPI, Depends, HTTPException, Query, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field, HttpUrl
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case
 from .database import Base, engine, get_db, SessionLocal
-from .models import User, Hackathon, Engagement
+from .models import User, Hackathon, Engagement, HackathonInterest
 from .security import hash_password, verify_password, create_token, get_current_user, get_optional_user, require_roles
 
 Base.metadata.create_all(bind=engine)
@@ -23,6 +25,11 @@ class RegisterIn(BaseModel):
     year: str | None = None
     organisation: str | None = None
     analytics_consent: bool = False
+class InterestIn(BaseModel):
+    student_name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    phone: str = Field(min_length=7, max_length=40)
+    consent: bool
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
@@ -51,23 +58,29 @@ def hack_out(h, db, include_stats=False):
         stats = dict(rows); data["views"] = stats.get("view",0); data["link_clicks"] = stats.get("click",0)
     return data
 
+def hack_card_out(h):
+    return {"id":h.id,"title":h.title,"description":(h.description or "")[:120],"category":h.category,"poster_url":h.poster_url,"organiser_name":h.organiser_name,"event_date":h.event_date,"deadline":h.deadline,"mode":h.mode}
+
+def verify_interest_access(hackathon_id, token, db):
+    if not token:
+        raise HTTPException(403, "Submit the student details form to view this hackathon")
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    interest = db.query(HackathonInterest).filter_by(hackathon_id=hackathon_id, access_token_hash=token_hash).first()
+    if not interest:
+        raise HTTPException(403, "Student details are required to view this hackathon")
+    return interest
+
 @app.get("/api/health")
 def health(): return {"status":"ok","service":"HackPulse API"}
 
 @app.post("/api/auth/register")
-def register(payload: RegisterIn, db: Session = Depends(get_db)):
-    if payload.role not in ("student", "organiser"):
-        raise HTTPException(400, "Choose student or organiser")
-    email = payload.email.lower()
-    if db.query(User).filter(func.lower(User.email)==email).first(): raise HTTPException(409,"Email already registered")
-    user = User(name=payload.name,email=email,password_hash=hash_password(payload.password),role=payload.role,department=payload.department,year=payload.year,organisation=payload.organisation,analytics_consent=payload.analytics_consent)
-    db.add(user); db.commit(); db.refresh(user)
-    return {"access_token":create_token(user),"token_type":"bearer","user":user_out(user)}
+def register():
+    raise HTTPException(403, "Account creation is disabled. Use the admin ID and password to sign in.")
 
 @app.post("/api/auth/login")
 def login(payload: LoginIn, db: Session = Depends(get_db)):
     user = db.query(User).filter(func.lower(User.email)==payload.email.lower()).first()
-    if not user or not verify_password(payload.password,user.password_hash): raise HTTPException(401,"Incorrect email or password")
+    if not user or user.role!="admin" or not verify_password(payload.password,user.password_hash): raise HTTPException(401,"Incorrect admin ID or password")
     return {"access_token":create_token(user),"token_type":"bearer","user":user_out(user)}
 
 @app.get("/api/auth/me")
@@ -79,13 +92,23 @@ def list_hackathons(q: str | None = None, category: str | None = None, mode: str
     if q: query=query.filter(Hackathon.title.ilike(f"%{q}%"))
     if category and category!="All": query=query.filter(Hackathon.category==category)
     if mode and mode!="All": query=query.filter(Hackathon.mode==mode)
-    return [hack_out(h,db) for h in query.order_by(Hackathon.created_at.desc()).all()]
+    return [hack_card_out(h) for h in query.order_by(Hackathon.created_at.desc()).all()]
 
-@app.get("/api/hackathons/{hackathon_id}")
-def get_hackathon(hackathon_id: int, db: Session = Depends(get_db)):
-    # Public detail; tracking is recorded separately after the page is displayed.
+@app.post("/api/hackathons/{hackathon_id}/interest")
+def create_interest(hackathon_id: int, payload: InterestIn, db: Session = Depends(get_db)):
     h=db.get(Hackathon,hackathon_id)
     if not h or h.status!="approved": raise HTTPException(404,"Hackathon not found")
+    if not payload.consent: raise HTTPException(400,"Consent is required to continue")
+    token=secrets.token_urlsafe(32)
+    interest=HackathonInterest(unique_id=str(uuid.uuid4()),access_token_hash=hashlib.sha256(token.encode()).hexdigest(),hackathon_id=h.id,student_name=payload.student_name.strip(),email=str(payload.email).lower(),phone=payload.phone.strip())
+    db.add(interest); db.commit(); db.refresh(interest)
+    return {"unique_id":interest.unique_id,"access_token":token}
+
+@app.get("/api/hackathons/{hackathon_id}")
+def get_hackathon(hackathon_id: int, db: Session = Depends(get_db), interest_token: str | None = Header(default=None, alias="X-Interest-Token")):
+    h=db.get(Hackathon,hackathon_id)
+    if not h or h.status!="approved": raise HTTPException(404,"Hackathon not found")
+    verify_interest_access(h.id, interest_token, db)
     return hack_out(h,db)
 
 @app.post("/api/hackathons/{hackathon_id}/track/{event_type}")
@@ -98,38 +121,39 @@ def track(hackathon_id: int, event_type: str, db: Session = Depends(get_db), use
     return {"ok":True,"message":"Engagement recorded"}
 
 @app.get("/api/hackathons/{hackathon_id}/go")
-def go_to_registration(hackathon_id: int, db: Session = Depends(get_db), user: User | None = Depends(get_optional_user)):
+def go_to_registration(hackathon_id: int, db: Session = Depends(get_db), user: User | None = Depends(get_optional_user), interest_token: str | None = Header(default=None, alias="X-Interest-Token")):
     h=db.get(Hackathon,hackathon_id)
     if not h or h.status!="approved": raise HTTPException(404,"Hackathon not found")
+    verify_interest_access(h.id, interest_token, db)
     # Anonymous clicks are not associated with an identity. Logged-in opted-in students can use track first.
     db.add(Engagement(hackathon_id=h.id,user_id=user.id if user and user.analytics_consent else None,event_type="click")); db.commit()
     return {"url":h.registration_url}
 
 @app.post("/api/organiser/hackathons")
-def create_hackathon(payload: HackathonIn, db: Session = Depends(get_db), user: User = Depends(require_roles("organiser"))):
+def create_hackathon(payload: HackathonIn, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
     data=payload.model_dump(); data["registration_url"]=str(payload.registration_url)
-    h=Hackathon(**data,owner_id=user.id,status="pending")
+    h=Hackathon(**data,owner_id=user.id,status="approved")
     db.add(h); db.commit(); db.refresh(h); return hack_out(h,db)
 
 @app.get("/api/organiser/hackathons")
-def my_hackathons(db: Session = Depends(get_db), user: User = Depends(require_roles("organiser"))):
+def my_hackathons(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
     return [hack_out(h,db,True) for h in db.query(Hackathon).filter(Hackathon.owner_id==user.id).order_by(Hackathon.created_at.desc()).all()]
 
 @app.put("/api/organiser/hackathons/{hid}")
-def update_hackathon(hid: int, payload: HackathonIn, db: Session = Depends(get_db), user: User = Depends(require_roles("organiser"))):
+def update_hackathon(hid: int, payload: HackathonIn, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
     h=db.get(Hackathon,hid)
     if not h or h.owner_id!=user.id: raise HTTPException(404,"Hackathon not found")
     for k,v in payload.model_dump().items(): setattr(h,k,str(v) if k=="registration_url" else v)
-    h.status="pending"; db.commit(); db.refresh(h); return hack_out(h,db)
+    h.status="approved"; db.commit(); db.refresh(h); return hack_out(h,db)
 
 @app.delete("/api/organiser/hackathons/{hid}")
-def delete_hackathon(hid: int, db: Session = Depends(get_db), user: User = Depends(require_roles("organiser"))):
+def delete_hackathon(hid: int, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
     h=db.get(Hackathon,hid)
     if not h or h.owner_id!=user.id: raise HTTPException(404,"Hackathon not found")
     db.delete(h); db.commit(); return {"ok":True}
 
 @app.get("/api/organiser/hackathons/{hid}/analytics")
-def analytics(hid: int, db: Session = Depends(get_db), user: User = Depends(require_roles("organiser"))):
+def analytics(hid: int, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
     h=db.get(Hackathon,hid)
     if not h or h.owner_id!=user.id: raise HTTPException(404,"Hackathon not found")
     totals=dict(db.query(Engagement.event_type,func.count(Engagement.id)).filter(Engagement.hackathon_id==hid).group_by(Engagement.event_type).all())
@@ -139,6 +163,11 @@ def analytics(hid: int, db: Session = Depends(get_db), user: User = Depends(requ
 @app.get("/api/admin/pending")
 def pending(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
     return [hack_out(h,db) for h in db.query(Hackathon).filter(Hackathon.status=="pending").all()]
+
+@app.get("/api/admin/interests")
+def admin_interests(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+    rows=db.query(HackathonInterest).order_by(HackathonInterest.created_at.desc()).all()
+    return [{"unique_id":i.unique_id,"student_name":i.student_name,"email":i.email,"phone":i.phone,"hackathon_id":i.hackathon_id,"hackathon_title":i.hackathon.title,"created_at":i.created_at.isoformat() if i.created_at else None} for i in rows]
 
 @app.post("/api/admin/hackathons/{hid}/approve")
 def approve(hid: int, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
@@ -161,3 +190,5 @@ def seed_admin(secret: str, db: Session = Depends(get_db)):
     if db.query(User).filter(User.email==email).first(): return {"ok":True,"message":"Admin already exists"}
     u=User(name="Platform Admin",email=email,password_hash=hash_password(password),role="admin")
     db.add(u); db.commit(); return {"ok":True,"message":"Admin created"}
+
+

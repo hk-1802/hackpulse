@@ -46,3 +46,16 @@ class Engagement(Base):
     created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     hackathon = relationship("Hackathon", back_populates="events")
     user = relationship("User")
+
+class HackathonInterest(Base):
+    __tablename__ = "hackathon_interests"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    unique_id: Mapped[str] = mapped_column(String(36), unique=True, index=True)
+    access_token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    hackathon_id: Mapped[int] = mapped_column(ForeignKey("hackathons.id"), index=True)
+    student_name: Mapped[str] = mapped_column(String(120))
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    phone: Mapped[str] = mapped_column(String(40))
+    consented_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    hackathon = relationship("Hackathon")
