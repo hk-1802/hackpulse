@@ -20,7 +20,9 @@ if engine.dialect.name == "postgresql" and "poster_url" in hackathon_columns and
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE hackathons ALTER COLUMN poster_url TYPE TEXT"))
 app = FastAPI(title="HackPulse API", version="1.0.0", description="College hackathon discovery and broadcasting platform")
-origins = os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
+origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if origin.strip()]
+if "capacitor://localhost" not in origins:
+    origins.append("capacitor://localhost")
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 class RegisterIn(BaseModel):

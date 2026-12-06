@@ -1,0 +1,9 @@
+{
+  "appId": "com.hackpulse.app",
+  "appName": "HackPulse",
+  "webDir": "../../../frontend/dist",
+  "ios": {
+    "contentInset": "automatic",
+    "backgroundColor": "#090d1b"
+  }
+}

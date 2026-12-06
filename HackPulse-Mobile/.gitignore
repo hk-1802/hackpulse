@@ -1,0 +1,13 @@
+node_modules/
+**/.gradle/
+**/build/
+**/ios/App/Pods/
+**/ios/App/build/
+**/local.properties
+*.jks
+*.keystore
+key.properties
+app-release*.apk
+app-release*.aab
+*.apk
+*.aab

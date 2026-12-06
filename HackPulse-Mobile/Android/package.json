@@ -1,0 +1,9 @@
+{
+  "name": "hackpulse-android-twa",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Android Trusted Web Activity wrapper for HackPulse",
+  "devDependencies": {
+    "@bubblewrap/cli": "1.28.1"
+  }
+}

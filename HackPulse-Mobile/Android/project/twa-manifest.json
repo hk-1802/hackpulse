@@ -1,0 +1,50 @@
+{
+  "packageId": "com.hackpulse.app",
+  "host": "hackpulse-beta-five-76.vercel.app",
+  "name": "HackPulse",
+  "launcherName": "HackPulse",
+  "display": "standalone",
+  "themeColor": "#090D1B",
+  "themeColorDark": "#000000",
+  "navigationColor": "#000000",
+  "navigationColorDark": "#000000",
+  "navigationDividerColor": "#000000",
+  "navigationDividerColorDark": "#000000",
+  "backgroundColor": "#090D1B",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://hackpulse-beta-five-76.vercel.app/icons/icon-512.png",
+  "maskableIconUrl": "https://hackpulse-beta-five-76.vercel.app/icons/icon-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "C:\\hackathonwebpage\\hackpulse\\HackPulse-Mobile\\Android\\project\\android.keystore",
+    "alias": "android"
+  },
+  "appVersionName": "1",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://hackpulse-beta-five-76.vercel.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://hackpulse-beta-five-76.vercel.app/",
+  "minSdkVersion": 24,
+  "orientation": "portrait-primary",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": "",
+  "displayOverride": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "appVersion": "1"
+}

@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!frontend/.env.mobile
 
 # Local SQLite databases
 backend/*.db
