@@ -42,8 +42,10 @@ class AdminCreateIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
 class AdminPasswordUpdateIn(BaseModel):
-    current_password: str
     password: str = Field(min_length=8, max_length=128)
+class AdminDeleteIn(BaseModel):
+    password: str
+    confirmation: str = Field(pattern="^DELETE$")
 class HackathonIn(BaseModel):
     title: str = Field(min_length=3, max_length=180)
     description: str
@@ -213,10 +215,19 @@ def create_admin(payload: AdminCreateIn, db: Session = Depends(get_db), user: Us
 @app.put("/api/admin/admins/{admin_id}/password")
 def update_admin_password(admin_id: int, payload: AdminPasswordUpdateIn, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
     if admin_id!=user.id: raise HTTPException(403,"Admins can only change their own password")
-    if not verify_password(payload.current_password,user.password_hash): raise HTTPException(401,"Current password is incorrect")
     user.password_hash=hash_password(payload.password)
     db.commit()
     return {"ok":True,"message":"Your password has been updated"}
+
+@app.post("/api/admin/admins/me/delete")
+def delete_own_admin_account(payload: AdminDeleteIn, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+    if not verify_password(payload.password,user.password_hash): raise HTTPException(401,"Account password is incorrect")
+    replacement=db.query(User).filter(User.role=="admin",User.id!=user.id).order_by(User.id).first()
+    if not replacement: raise HTTPException(409,"The last admin account cannot be deleted")
+    db.query(Hackathon).filter(Hackathon.owner_id==user.id).update({Hackathon.owner_id:replacement.id},synchronize_session=False)
+    db.query(Engagement).filter(Engagement.user_id==user.id).update({Engagement.user_id:None},synchronize_session=False)
+    db.delete(user); db.commit()
+    return {"ok":True,"message":"Your admin account has been deleted"}
 
 @app.post("/api/admin/hackathons/{hid}/approve")
 def approve(hid: int, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
