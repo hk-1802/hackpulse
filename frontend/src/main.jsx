@@ -3,7 +3,7 @@ import{createRoot}from'react-dom/client';
 import{BrowserRouter,Link,useNavigate,useLocation}from'react-router-dom';
 import{ArrowUpRight,Search,CalendarDays,MapPin,Users,Plus,LogOut,LayoutDashboard,Compass, Zap, Menu, X, ExternalLink, ShieldCheck, Eye, MousePointerClick, Bookmark, Clock3}from'lucide-react';
 import'./style.css';
-const API=import.meta.env.VITE_API_URL??(import.meta.env.DEV?'http://localhost:8000':'');
+const API=import.meta.env.DEV?(import.meta.env.VITE_API_URL||'http://localhost:8000'):'';
 const getToken=()=>localStorage.getItem('hp_token');
 async function api(path,opts={}){const headers={'Content-Type':'application/json',...(opts.headers||{})};if(getToken())headers.Authorization=`Bearer ${getToken()}`;const r=await fetch(API+path,{...opts,headers});const data=await r.json().catch(()=>({}));if(!r.ok){const detail=data?.detail;const message=typeof detail==='string'?detail:Array.isArray(detail)?detail.map(item=>item?.msg).filter(Boolean).join('; '):detail&&typeof detail==='object'&&typeof detail.message==='string'?detail.message:`Request failed (${r.status})`;throw new Error(message||`Request failed (${r.status})`)}return data}
 function useAuth(){const[user,setUser]=useState(()=>JSON.parse(localStorage.getItem('hp_user')||'null'));function setSession(d){localStorage.setItem('hp_token',d.access_token);localStorage.setItem('hp_user',JSON.stringify(d.user));setUser(d.user)}function logout(){localStorage.removeItem('hp_token');localStorage.removeItem('hp_user');setUser(null)}return{user,setSession,logout}}
