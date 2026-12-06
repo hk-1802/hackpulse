@@ -243,6 +243,13 @@ def admin_interests(db: Session = Depends(get_db), user: User = Depends(require_
     rows=db.query(HackathonInterest).order_by(HackathonInterest.created_at.desc()).all()
     return [{"submission_id":i.unique_id,"student_unique_id":i.student_unique_id,"student_name":i.student_name,"email":i.email,"phone":i.phone,"hackathon_id":i.hackathon_id,"hackathon_title":i.hackathon.title,"created_at":i.created_at.isoformat() if i.created_at else None} for i in rows]
 
+@app.delete("/api/admin/interests/{submission_id}")
+def delete_admin_interest(submission_id: str, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
+    interest=db.query(HackathonInterest).filter_by(unique_id=submission_id).first()
+    if not interest: raise HTTPException(404,"Student interest entry not found")
+    db.delete(interest); db.commit()
+    return {"ok":True,"message":"Student interest entry deleted"}
+
 @app.get("/api/admin/admins")
 def list_admins(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
     admins=db.query(User).filter(User.role=="admin").order_by(func.lower(User.name)).all()
