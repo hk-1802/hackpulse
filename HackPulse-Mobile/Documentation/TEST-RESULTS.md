@@ -8,14 +8,17 @@
 - Installed JDK 17 and Android SDK command-line tools. `npx bubblewrap doctor` passed.
 - Generated the Capacitor iOS scaffold with app ID `com.hackpulse.app` and app name `HackPulse`.
 - Frontend production build: `npm run build` - passed with Vite 6.4.6 (1,588 modules).
+- After poster performance changes, frontend production build: `npm run build` - passed with Vite 6.4.6 (1,588 modules).
+- Backend syntax check: `python -m py_compile backend/app/main.py` - passed.
+- Android debug build: Gradle `assembleDebug` - passed. `HackPulse-Android-debug.apk` is 5,147,057 bytes and `apksigner verify` passed with the Android Debug certificate. It has not been installed on a device and is not a release APK.
 - Mobile-mode frontend build: `npm run build:web` - passed with Vite 6.4.6 (1,588 modules).
 - Capacitor sync: `npm run sync:ios` - passed; mobile web assets copied into the Xcode project.
 - `npm audit --omit=dev` reported zero production dependency advisories for the inspected package roots. Development-tooling advisories remain; no automatic audit fix was applied.
-- Confirmed no Android keystore was created and no signed APK was built.
+- No Android release keystore was created and no release APK was built.
 
 ## Not verified
 
-- Android release build and device installation are not complete. Android Build Tools setup/license acceptance and a release signing key are still needed.
+- Android release build and device installation are not complete. The debug APK is for local sideload testing only. A release signing key and Digital Asset Links setup are still needed.
 - The live `/.well-known/assetlinks.json` does not currently serve Digital Asset Links JSON. Trusted fullscreen TWA behavior requires the exact release-certificate fingerprint to be published there.
 - iOS Xcode build, simulator/device install, IPA signing, and native runtime cannot be checked on this Windows host; macOS and Xcode are required.
 - No physical Android or iOS device was connected, so native-device runtime behavior was not tested.

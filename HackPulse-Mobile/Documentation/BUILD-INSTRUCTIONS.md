@@ -31,6 +31,8 @@ npx bubblewrap build --manifest=project
 
 The `twa-manifest.json` already has the required app ID, name, origin, portrait orientation, colors, and icon URL. Bubblewrap needs a release signing key to produce a distributable APK. The scaffold has no keystore yet, and no APK has been built. Choose and back up the release key securely before building; never commit it or share its passwords. If you already have a release key for this package, keep using it so future app updates remain installable over prior releases.
 
+For a local install-only test, a debug-signed APK is available at `Android/HackPulse-Android-debug.apk`. It is not suitable for Play Store or public release and does not verify the TWA domain association.
+
 If you create a new keystore with Bubblewrap, protect it and its passwords in a secure local backup. Then build using:
 
 ```sh

@@ -3,10 +3,10 @@ from dotenv import load_dotenv
 load_dotenv()
 from fastapi import FastAPI, Depends, HTTPException, Query, Header
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, EmailStr, Field, HttpUrl, field_validator
-from sqlalchemy.orm import Session
-from sqlalchemy import func, case, text, inspect, Text as SQLText
+from sqlalchemy.orm import Session, load_only
+from sqlalchemy import func, case, cast, literal, select, String, text, inspect, Text as SQLText
 from .database import Base, engine, get_db, SessionLocal
 from .models import User, Hackathon, Engagement, HackathonInterest
 from .security import hash_password, verify_password, create_token, get_current_user, get_optional_user, require_roles
@@ -87,15 +87,19 @@ class HackathonIn(BaseModel):
 
 def user_out(u):
     return {"id":u.id,"name":u.name,"email":u.email,"role":u.role,"department":u.department,"year":u.year,"organisation":u.organisation,"analytics_consent":u.analytics_consent}
-def hack_out(h, db, include_stats=False):
-    data = {"id":h.id,"title":h.title,"description":h.description,"category":h.category,"poster_url":h.poster_url,"organiser_name":h.organiser_name,"event_date":h.event_date,"deadline":h.deadline,"mode":h.mode,"venue":h.venue,"eligibility":h.eligibility,"team_size":h.team_size,"prize":h.prize,"registration_url":h.registration_url,"status":h.status,"owner_id":h.owner_id}
+def hack_out(h, db, include_stats=False, include_poster=True):
+    data = {"id":h.id,"title":h.title,"description":h.description,"category":h.category,"poster_url":h.poster_url if include_poster else None,"organiser_name":h.organiser_name,"event_date":h.event_date,"deadline":h.deadline,"mode":h.mode,"venue":h.venue,"eligibility":h.eligibility,"team_size":h.team_size,"prize":h.prize,"registration_url":h.registration_url,"status":h.status,"owner_id":h.owner_id}
     if include_stats:
         rows = db.query(Engagement.event_type, func.count(Engagement.id)).filter(Engagement.hackathon_id==h.id).group_by(Engagement.event_type).all()
         stats = dict(rows); data["views"] = stats.get("view",0); data["link_clicks"] = stats.get("click",0)
     return data
 
-def hack_card_out(h):
-    return {"id":h.id,"title":h.title,"description":(h.description or "")[:120],"category":h.category,"poster_url":h.poster_url,"organiser_name":h.organiser_name,"event_date":h.event_date,"deadline":h.deadline,"mode":h.mode}
+def public_poster_url_expression():
+    data_image_url = literal("/api/hackathons/") + cast(Hackathon.id, String) + literal("/poster")
+    return case((Hackathon.poster_url.like("data:image/%"), data_image_url), else_=Hackathon.poster_url)
+
+def hack_card_out(h, poster_url):
+    return {"id":h.id,"title":h.title,"description":(h.description or "")[:120],"category":h.category,"poster_url":poster_url,"organiser_name":h.organiser_name,"event_date":h.event_date,"deadline":h.deadline,"mode":h.mode}
 
 def verify_interest_access(hackathon_id, token, db):
     if not token:
@@ -124,8 +128,8 @@ def me(user: User = Depends(get_current_user)): return user_out(user)
 
 @app.get("/api/hackathons")
 def list_hackathons(q: str | None = None, category: str | None = None, mode: str | None = None, sort_by: str = "date_asc", db: Session = Depends(get_db)):
-    registration_count = func.count(HackathonInterest.id)
-    query = db.query(Hackathon, registration_count.label("registration_count")).outerjoin(HackathonInterest, HackathonInterest.hackathon_id==Hackathon.id).filter(Hackathon.status=="approved").group_by(Hackathon.id)
+    registration_count = select(func.count(HackathonInterest.id)).where(HackathonInterest.hackathon_id==Hackathon.id).scalar_subquery().label("registration_count")
+    query = db.query(Hackathon, registration_count, public_poster_url_expression().label("poster_url")).options(load_only(Hackathon.id,Hackathon.title,Hackathon.description,Hackathon.category,Hackathon.organiser_name,Hackathon.event_date,Hackathon.deadline,Hackathon.mode)).filter(Hackathon.status=="approved")
     if q: query=query.filter(Hackathon.title.ilike(f"%{q}%"))
     if category and category!="All": query=query.filter(Hackathon.category==category)
     if mode and mode!="All": query=query.filter(Hackathon.mode==mode)
@@ -143,7 +147,7 @@ def list_hackathons(q: str | None = None, category: str | None = None, mode: str
         query=query.order_by(registration_count.asc(),func.lower(Hackathon.title).asc())
     else:
         raise HTTPException(400,"Invalid sorting option")
-    return [{**hack_card_out(h),"registration_count":count} for h,count in query.all()]
+    return [{**hack_card_out(h,poster_url),"registration_count":count} for h,count,poster_url in query.all()]
 
 @app.post("/api/hackathons/{hackathon_id}/interest")
 def create_interest(hackathon_id: int, payload: InterestIn, db: Session = Depends(get_db)):
@@ -157,11 +161,29 @@ def create_interest(hackathon_id: int, payload: InterestIn, db: Session = Depend
 
 @app.get("/api/hackathons/{hackathon_id}")
 def get_hackathon(hackathon_id: int, db: Session = Depends(get_db)):
-    h=db.get(Hackathon,hackathon_id)
-    if not h or h.status!="approved": raise HTTPException(404,"Hackathon not found")
-    data=hack_out(h,db)
+    row=db.query(Hackathon,public_poster_url_expression().label("poster_url")).options(load_only(Hackathon.id,Hackathon.title,Hackathon.description,Hackathon.category,Hackathon.organiser_name,Hackathon.event_date,Hackathon.deadline,Hackathon.mode,Hackathon.venue,Hackathon.eligibility,Hackathon.team_size,Hackathon.prize,Hackathon.registration_url,Hackathon.status,Hackathon.owner_id)).filter(Hackathon.id==hackathon_id,Hackathon.status=="approved").first()
+    if not row: raise HTTPException(404,"Hackathon not found")
+    h,poster_url=row
+    data=hack_out(h,db,include_poster=False)
+    data["poster_url"] = poster_url
     data.pop("registration_url",None)
     return data
+
+@app.get("/api/hackathons/{hackathon_id}/poster")
+def get_hackathon_poster(hackathon_id: int, db: Session = Depends(get_db)):
+    poster_url=db.query(Hackathon.poster_url).filter(Hackathon.id==hackathon_id,Hackathon.status=="approved").scalar()
+    if not poster_url or not poster_url.startswith("data:image/"):
+        raise HTTPException(404,"Hackathon poster not found")
+    header, separator, encoded = poster_url.partition(",")
+    if not separator:
+        raise HTTPException(404,"Hackathon poster not found")
+    import base64, binascii
+    try:
+        image=base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(404,"Hackathon poster not found")
+    media_type=header[5:].split(";",1)[0].lower()
+    return Response(image, media_type=media_type, headers={"Cache-Control":"public, max-age=3600", "X-Content-Type-Options":"nosniff"})
 
 @app.post("/api/hackathons/{hackathon_id}/track/{event_type}")
 def track(hackathon_id: int, event_type: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
