@@ -82,3 +82,9 @@ function NeedRole({role}){return <main className="auth-wrap"><div className="aut
 
 createRoot(document.getElementById('root')).render(<BrowserRouter><App/></BrowserRouter>);
 
+if(import.meta.env.PROD&&'serviceWorker'in navigator){
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('/service-worker.js',{scope:'/'}).catch(error=>console.error('HackPulse service worker registration failed:',error));
+  });
+}
+
