@@ -4,9 +4,9 @@ load_dotenv()
 from fastapi import FastAPI, Depends, HTTPException, Query, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, EmailStr, Field, HttpUrl
+from pydantic import BaseModel, EmailStr, Field, HttpUrl, field_validator
 from sqlalchemy.orm import Session
-from sqlalchemy import func, case, text, inspect
+from sqlalchemy import func, case, text, inspect, Text as SQLText
 from .database import Base, engine, get_db, SessionLocal
 from .models import User, Hackathon, Engagement, HackathonInterest
 from .security import hash_password, verify_password, create_token, get_current_user, get_optional_user, require_roles
@@ -15,6 +15,10 @@ Base.metadata.create_all(bind=engine)
 if "student_unique_id" not in {column["name"] for column in inspect(engine).get_columns("hackathon_interests")}:
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE hackathon_interests ADD COLUMN student_unique_id VARCHAR(120)"))
+hackathon_columns = {column["name"]: column for column in inspect(engine).get_columns("hackathons")}
+if engine.dialect.name == "postgresql" and "poster_url" in hackathon_columns and not isinstance(hackathon_columns["poster_url"]["type"], SQLText):
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE hackathons ALTER COLUMN poster_url TYPE TEXT"))
 app = FastAPI(title="HackPulse API", version="1.0.0", description="College hackathon discovery and broadcasting platform")
 origins = os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
@@ -50,7 +54,7 @@ class HackathonIn(BaseModel):
     title: str = Field(min_length=3, max_length=180)
     description: str
     category: str = "General"
-    poster_url: str | None = None
+    poster_url: str | None = Field(default=None, max_length=2_800_000)
     organiser_name: str
     event_date: str | None = None
     deadline: str | None = None
@@ -60,6 +64,23 @@ class HackathonIn(BaseModel):
     team_size: str | None = None
     prize: str | None = None
     registration_url: HttpUrl
+
+    @field_validator("poster_url")
+    @classmethod
+    def validate_poster(cls, value):
+        if value is None or not value.startswith("data:"):
+            return value
+        header, separator, encoded = value.partition(",")
+        if not separator or not header.startswith("data:image/") or ";base64" not in header:
+            raise ValueError("Upload a valid image")
+        import base64, binascii
+        try:
+            size = len(base64.b64decode(encoded, validate=True))
+        except (binascii.Error, ValueError):
+            raise ValueError("Upload a valid image")
+        if size > 2 * 1024 * 1024:
+            raise ValueError("Image must be 2 MB or smaller")
+        return value
 
 
 def user_out(u):

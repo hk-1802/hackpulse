@@ -21,7 +21,7 @@ class Hackathon(Base):
     title: Mapped[str] = mapped_column(String(180), index=True)
     description: Mapped[str] = mapped_column(Text)
     category: Mapped[str] = mapped_column(String(80), default="General")
-    poster_url: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    poster_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     organiser_name: Mapped[str] = mapped_column(String(160))
     event_date: Mapped[str | None] = mapped_column(String(40), nullable=True)
     deadline: Mapped[str | None] = mapped_column(String(40), nullable=True)
