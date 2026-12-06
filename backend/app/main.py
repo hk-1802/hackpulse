@@ -31,8 +31,8 @@ class RegisterIn(BaseModel):
 class InterestIn(BaseModel):
     student_name: str = Field(min_length=2, max_length=120)
     email: EmailStr
-    phone: str = Field(min_length=7, max_length=40)
-    student_unique_id: str = Field(min_length=2, max_length=120)
+    phone: str = Field(pattern=r"^\d{10}$")
+    student_unique_id: str = Field(min_length=3, max_length=120, pattern=r"^(?:E01|E02|E03|E05|E06)")
     consent: bool
 class LoginIn(BaseModel):
     email: EmailStr
