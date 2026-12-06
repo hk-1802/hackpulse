@@ -42,6 +42,7 @@ class AdminCreateIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
 class AdminPasswordUpdateIn(BaseModel):
+    current_password: str
     password: str = Field(min_length=8, max_length=128)
 class HackathonIn(BaseModel):
     title: str = Field(min_length=3, max_length=180)
@@ -211,11 +212,11 @@ def create_admin(payload: AdminCreateIn, db: Session = Depends(get_db), user: Us
 
 @app.put("/api/admin/admins/{admin_id}/password")
 def update_admin_password(admin_id: int, payload: AdminPasswordUpdateIn, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
-    admin=db.query(User).filter(User.id==admin_id,User.role=="admin").first()
-    if not admin: raise HTTPException(404,"Admin account not found")
-    admin.password_hash=hash_password(payload.password)
+    if admin_id!=user.id: raise HTTPException(403,"Admins can only change their own password")
+    if not verify_password(payload.current_password,user.password_hash): raise HTTPException(401,"Current password is incorrect")
+    user.password_hash=hash_password(payload.password)
     db.commit()
-    return {"ok":True,"message":"Admin password updated"}
+    return {"ok":True,"message":"Your password has been updated"}
 
 @app.post("/api/admin/hackathons/{hid}/approve")
 def approve(hid: int, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
