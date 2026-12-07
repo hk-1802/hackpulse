@@ -7,6 +7,7 @@ from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, EmailStr, Field, HttpUrl, field_validator
 from sqlalchemy.orm import Session, load_only
 from sqlalchemy import func, case, cast, literal, select, String, text, inspect, Text as SQLText
+from sqlalchemy.exc import IntegrityError
 from .database import Base, engine, get_db, SessionLocal
 from .models import User, Hackathon, Engagement, HackathonInterest
 from .security import hash_password, verify_password, create_token, get_current_user, get_optional_user, require_roles
@@ -15,6 +16,10 @@ Base.metadata.create_all(bind=engine)
 if "student_unique_id" not in {column["name"] for column in inspect(engine).get_columns("hackathon_interests")}:
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE hackathon_interests ADD COLUMN student_unique_id VARCHAR(120)"))
+with engine.begin() as connection:
+    existing_duplicate_ids=connection.execute(text("SELECT 1 FROM hackathon_interests WHERE student_unique_id IS NOT NULL GROUP BY hackathon_id, upper(student_unique_id) HAVING COUNT(*) > 1 LIMIT 1")).first()
+    if not existing_duplicate_ids:
+        connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_hackathon_interest_student_id ON hackathon_interests (hackathon_id, upper(student_unique_id)) WHERE student_unique_id IS NOT NULL"))
 hackathon_columns = {column["name"]: column for column in inspect(engine).get_columns("hackathons")}
 if engine.dialect.name == "postgresql" and "poster_url" in hackathon_columns and not isinstance(hackathon_columns["poster_url"]["type"], SQLText):
     with engine.begin() as connection:
@@ -38,8 +43,13 @@ class InterestIn(BaseModel):
     student_name: str = Field(min_length=2, max_length=120)
     email: EmailStr
     phone: str = Field(pattern=r"^\d{10}$")
-    student_unique_id: str = Field(min_length=3, max_length=120, pattern=r"^(?:E01|E02|E03|E05|E06)")
+    student_unique_id: str = Field(min_length=8, max_length=8, pattern=r"^E(?:01|02|03|05|06)[0-9]{5}$")
     consent: bool
+
+    @field_validator("student_unique_id", mode="before")
+    @classmethod
+    def normalize_student_unique_id(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
@@ -110,6 +120,10 @@ def verify_interest_access(hackathon_id, token, db):
         raise HTTPException(403, "Student details are required to view this hackathon")
     return interest
 
+def lock_hackathon_student_id(db, hackathon_id, student_unique_id):
+    if db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:hackathon_id, hashtext(:student_unique_id))"), {"hackathon_id":hackathon_id,"student_unique_id":student_unique_id})
+
 @app.get("/api/health")
 def health(): return {"status":"ok","service":"HackPulse API"}
 
@@ -154,9 +168,24 @@ def create_interest(hackathon_id: int, payload: InterestIn, db: Session = Depend
     h=db.get(Hackathon,hackathon_id)
     if not h or h.status!="approved": raise HTTPException(404,"Hackathon not found")
     if not payload.consent: raise HTTPException(400,"Consent is required to continue")
+    student_unique_id=payload.student_unique_id.strip().upper()
+    lock_hackathon_student_id(db,h.id,student_unique_id)
+    existing=db.query(HackathonInterest.id).filter(HackathonInterest.hackathon_id==h.id,func.upper(HackathonInterest.student_unique_id)==student_unique_id).first()
+    if existing:
+        db.rollback()
+        raise HTTPException(409,"This college student ID is already registered for this hackathon")
     token=secrets.token_urlsafe(32)
-    interest=HackathonInterest(unique_id=str(uuid.uuid4()),access_token_hash=hashlib.sha256(token.encode()).hexdigest(),hackathon_id=h.id,student_name=payload.student_name.strip(),email=str(payload.email).lower(),phone=payload.phone.strip(),student_unique_id=payload.student_unique_id.strip())
-    db.add(interest); db.commit(); db.refresh(interest)
+    interest=HackathonInterest(unique_id=str(uuid.uuid4()),access_token_hash=hashlib.sha256(token.encode()).hexdigest(),hackathon_id=h.id,student_name=payload.student_name.strip(),email=str(payload.email).lower(),phone=payload.phone.strip(),student_unique_id=student_unique_id)
+    db.add(interest)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing=db.query(HackathonInterest.id).filter(HackathonInterest.hackathon_id==h.id,func.upper(HackathonInterest.student_unique_id)==student_unique_id).first()
+        if existing:
+            raise HTTPException(409,"This college student ID is already registered for this hackathon")
+        raise
+    db.refresh(interest)
     return {"student_unique_id":interest.student_unique_id,"access_token":token}
 
 @app.get("/api/hackathons/{hackathon_id}")
