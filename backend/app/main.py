@@ -16,10 +16,6 @@ Base.metadata.create_all(bind=engine)
 if "student_unique_id" not in {column["name"] for column in inspect(engine).get_columns("hackathon_interests")}:
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE hackathon_interests ADD COLUMN student_unique_id VARCHAR(120)"))
-with engine.begin() as connection:
-    existing_duplicate_ids=connection.execute(text("SELECT 1 FROM hackathon_interests WHERE student_unique_id IS NOT NULL GROUP BY hackathon_id, upper(student_unique_id) HAVING COUNT(*) > 1 LIMIT 1")).first()
-    if not existing_duplicate_ids:
-        connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_hackathon_interest_student_id ON hackathon_interests (hackathon_id, upper(student_unique_id)) WHERE student_unique_id IS NOT NULL"))
 hackathon_columns = {column["name"]: column for column in inspect(engine).get_columns("hackathons")}
 if engine.dialect.name == "postgresql" and "poster_url" in hackathon_columns and not isinstance(hackathon_columns["poster_url"]["type"], SQLText):
     with engine.begin() as connection:
