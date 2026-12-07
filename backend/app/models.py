@@ -58,6 +58,8 @@ class HackathonInterest(Base):
     email: Mapped[str] = mapped_column(String(255), index=True)
     phone: Mapped[str] = mapped_column(String(40))
     student_unique_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    department: Mapped[str] = mapped_column(String(100), default="")
+    year: Mapped[str] = mapped_column(String(30), default="")
     consented_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     hackathon = relationship("Hackathon", back_populates="interests")

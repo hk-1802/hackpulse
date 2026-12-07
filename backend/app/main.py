@@ -13,9 +13,11 @@ from .models import User, Hackathon, Engagement, HackathonInterest
 from .security import hash_password, verify_password, create_token, get_current_user, get_optional_user, require_roles
 
 Base.metadata.create_all(bind=engine)
-if "student_unique_id" not in {column["name"] for column in inspect(engine).get_columns("hackathon_interests")}:
-    with engine.begin() as connection:
-        connection.execute(text("ALTER TABLE hackathon_interests ADD COLUMN student_unique_id VARCHAR(120)"))
+interest_columns = {column["name"] for column in inspect(engine).get_columns("hackathon_interests")}
+for column_name, column_type in (("student_unique_id", "VARCHAR(120)"), ("department", "VARCHAR(100) NOT NULL DEFAULT ''"), ("year", "VARCHAR(30) NOT NULL DEFAULT ''")):
+    if column_name not in interest_columns:
+        with engine.begin() as connection:
+            connection.execute(text(f"ALTER TABLE hackathon_interests ADD COLUMN {column_name} {column_type}"))
 hackathon_columns = {column["name"]: column for column in inspect(engine).get_columns("hackathons")}
 if engine.dialect.name == "postgresql" and "poster_url" in hackathon_columns and not isinstance(hackathon_columns["poster_url"]["type"], SQLText):
     with engine.begin() as connection:
@@ -40,12 +42,19 @@ class InterestIn(BaseModel):
     email: EmailStr
     phone: str = Field(pattern=r"^\d{10}$")
     student_unique_id: str = Field(min_length=8, max_length=8, pattern=r"^E(?:01|02|03|05|06)[0-9]{5}$")
+    department: str = Field(min_length=2, max_length=100)
+    year: str = Field(min_length=1, max_length=30)
     consent: bool
 
     @field_validator("student_unique_id", mode="before")
     @classmethod
     def normalize_student_unique_id(cls, value):
         return value.strip().upper() if isinstance(value, str) else value
+
+    @field_validator("department", "year", mode="before")
+    @classmethod
+    def strip_student_details(cls, value):
+        return value.strip() if isinstance(value, str) else value
 class LoginIn(BaseModel):
     email: EmailStr
     password: str
@@ -171,7 +180,7 @@ def create_interest(hackathon_id: int, payload: InterestIn, db: Session = Depend
         db.rollback()
         raise HTTPException(409,"This college student ID is already registered for this hackathon")
     token=secrets.token_urlsafe(32)
-    interest=HackathonInterest(unique_id=str(uuid.uuid4()),access_token_hash=hashlib.sha256(token.encode()).hexdigest(),hackathon_id=h.id,student_name=payload.student_name.strip(),email=str(payload.email).lower(),phone=payload.phone.strip(),student_unique_id=student_unique_id)
+    interest=HackathonInterest(unique_id=str(uuid.uuid4()),access_token_hash=hashlib.sha256(token.encode()).hexdigest(),hackathon_id=h.id,student_name=payload.student_name.strip(),email=str(payload.email).lower(),phone=payload.phone.strip(),student_unique_id=student_unique_id,department=payload.department.strip(),year=payload.year.strip())
     db.add(interest)
     try:
         db.commit()
@@ -266,7 +275,7 @@ def pending(db: Session = Depends(get_db), user: User = Depends(require_roles("a
 @app.get("/api/admin/interests")
 def admin_interests(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
     rows=db.query(HackathonInterest).order_by(HackathonInterest.created_at.desc()).all()
-    return [{"submission_id":i.unique_id,"student_unique_id":i.student_unique_id,"student_name":i.student_name,"email":i.email,"phone":i.phone,"hackathon_id":i.hackathon_id,"hackathon_title":i.hackathon.title,"created_at":i.created_at.isoformat() if i.created_at else None} for i in rows]
+    return [{"submission_id":i.unique_id,"student_unique_id":i.student_unique_id,"student_name":i.student_name,"email":i.email,"phone":i.phone,"department":i.department,"year":i.year,"hackathon_id":i.hackathon_id,"hackathon_title":i.hackathon.title,"created_at":i.created_at.isoformat() if i.created_at else None} for i in rows]
 
 @app.delete("/api/admin/interests/{submission_id}")
 def delete_admin_interest(submission_id: str, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
