@@ -146,9 +146,19 @@ def login(payload: LoginIn, db: Session = Depends(get_db)):
 def me(user: User = Depends(get_current_user)): return user_out(user)
 
 @app.get("/api/hackathons")
-def list_hackathons(q: str | None = None, category: str | None = None, mode: str | None = None, sort_by: str = "date_asc", db: Session = Depends(get_db)):
+def list_hackathons(
+    q: str | None = None,
+    category: str | None = None,
+    mode: str | None = None,
+    sort_by: str = "date_asc",
+    limit: int | None = Query(default=None, ge=1, le=100),
+    include_registration_count: bool = True,
+    db: Session = Depends(get_db),
+):
     registration_count = select(func.count(HackathonInterest.id)).where(HackathonInterest.hackathon_id==Hackathon.id).scalar_subquery().label("registration_count")
-    query = db.query(Hackathon, registration_count, public_poster_url_expression().label("poster_url")).options(load_only(Hackathon.id,Hackathon.title,Hackathon.description,Hackathon.category,Hackathon.organiser_name,Hackathon.event_date,Hackathon.deadline,Hackathon.mode)).filter(Hackathon.status=="approved")
+    query = db.query(Hackathon, public_poster_url_expression().label("poster_url")).options(load_only(Hackathon.id,Hackathon.title,Hackathon.description,Hackathon.category,Hackathon.organiser_name,Hackathon.event_date,Hackathon.deadline,Hackathon.mode)).filter(Hackathon.status=="approved")
+    if include_registration_count:
+        query = query.add_columns(registration_count)
     if q: query=query.filter(Hackathon.title.ilike(f"%{q}%"))
     if category and category!="All": query=query.filter(Hackathon.category==category)
     if mode and mode!="All": query=query.filter(Hackathon.mode==mode)
@@ -166,7 +176,11 @@ def list_hackathons(q: str | None = None, category: str | None = None, mode: str
         query=query.order_by(registration_count.asc(),func.lower(Hackathon.title).asc())
     else:
         raise HTTPException(400,"Invalid sorting option")
-    return [{**hack_card_out(h,poster_url),"registration_count":count} for h,count,poster_url in query.all()]
+    if limit is not None:
+        query = query.limit(limit)
+    if include_registration_count:
+        return [{**hack_card_out(h, poster_url), "registration_count": count} for h, poster_url, count in query.all()]
+    return [hack_card_out(h, poster_url) for h, poster_url in query.all()]
 
 @app.post("/api/hackathons/{hackathon_id}/interest")
 def create_interest(hackathon_id: int, payload: InterestIn, db: Session = Depends(get_db)):

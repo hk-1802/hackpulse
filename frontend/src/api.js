@@ -1,0 +1,4 @@
+export const API=import.meta.env.DEV?(import.meta.env.VITE_API_URL||'http://localhost:8000'):(import.meta.env.VITE_API_URL||'');
+export const posterSrc=(url)=>url?.startsWith('/')?`${API}${url}`:url;
+const getToken=()=>localStorage.getItem('hp_token');
+export async function api(path,opts={}){const headers={'Content-Type':'application/json',...(opts.headers||{})};if(getToken())headers.Authorization=`Bearer ${getToken()}`;const r=await fetch(API+path,{...opts,headers});const data=await r.json().catch(()=>({}));if(!r.ok){const detail=data?.detail;const message=typeof detail==='string'?detail:Array.isArray(detail)?detail.map(item=>item?.msg).filter(Boolean).join('; '):detail&&typeof detail==='object'&&typeof detail.message==='string'?detail.message:`Request failed (${r.status})`;throw new Error(message||`Request failed (${r.status})`)}return data}

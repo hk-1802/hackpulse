@@ -1,0 +1,3 @@
+import React from 'react';
+
+export function ConfirmDialog({title,message,confirmLabel='Confirm',busy=false,onCancel,onConfirm}){return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)onCancel()}}><section className="auth-card confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title"><div className="eyebrow">PLEASE CONFIRM</div><h2 id="confirm-title">{title}</h2><p className="muted">{message}</p><div className="form-actions"><button type="button" className="btn secondary" disabled={busy} onClick={onCancel}>Cancel</button><button type="button" className="btn danger" disabled={busy} onClick={onConfirm}>{confirmLabel}</button></div></section></div>}
