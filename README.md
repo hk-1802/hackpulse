@@ -63,7 +63,7 @@ The frontend expects the API at `http://localhost:8000`. Set `VITE_API_URL` if i
 ## First use
 
 1. Create the first admin using the setup endpoint above.
-2. Log in as the admin and open `/organiser` to publish a hackathon. Admin-published events appear on the student home page immediately.
+2. Log in as the admin and open `/organiser` to publish a hackathon. Public lists and event details can take up to a minute to reflect edits while cached responses refresh.
 3. Open `/explore` as a student and select a hackathon card.
 4. Open a card to view full details.
 5. Use the external registration button, submit the student interest form, and continue to the event site.
@@ -80,9 +80,9 @@ The frontend expects the API at `http://localhost:8000`. Set `VITE_API_URL` if i
 
 - `POST /api/auth/login`, `GET /api/auth/me` (admin login only; account creation is disabled)
 - `GET /api/hackathons`, `GET /api/hackathons/{id}` (external URL is withheld until the interest form is submitted)
-- `POST /api/hackathons/{id}/interest`, `GET /api/hackathons/{id}/go` (registration continuation requires the interest token)
+- `POST /api/hackathons/{id}/interest?continue_to_registration=true` saves a consented submission and returns the registration URL in one request. Clients can also submit without that flag and pass the returned token to `GET /api/hackathons/{id}/go` using `X-Interest-Token`.
 - `POST`, `GET`, `PUT`, `DELETE /api/organiser/hackathons` (admin only)
-- `GET /api/admin/interests`
+- `GET /api/admin/interests?limit=50&offset=0` returns a page of student records, `has_more`, and event names for the filter. Pass `hackathon_title` to filter across all pages. Omitting `limit` returns the original array. Admin access is required.
 - `GET /api/organiser/hackathons/{id}/analytics` (admin only)
 
 ## Deploy online (Vercel)

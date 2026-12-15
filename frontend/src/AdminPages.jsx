@@ -19,25 +19,81 @@ export function Organiser({auth}){
   return <main className="page"><div className="dash-head"><div><div className="eyebrow">ADMIN HACKATHON STUDIO</div><h1 className="page-title">Your <em>broadcasts.</em></h1><p className="page-sub">Publish, edit, or remove hackathons.</p></div><button className="btn primary" onClick={startCreate}><Plus size={17}/> Post a hackathon</button></div>{message&&<div className="notice">{message}</div>}{show&&<form className="form-panel" onSubmit={save}><h2>{editingId?'Edit hackathon':'New hackathon listing'}</h2><div className="form-grid">{[['title','Hackathon title'],['organiser_name','Organiser / club'],['event_date','Event date'],['deadline','Registration deadline'],['mode','Mode'],['venue','Venue'],['team_size','Team size'],['prize','Prize / rewards'],['registration_url','External registration URL'],['eligibility','Eligibility']].map(([k,label])=><label key={k}>{label}{k==='mode'?<select value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}>{['Offline','Online','Hybrid'].map(x=><option key={x}>{x}</option>)}</select>:<input required={['title','organiser_name','registration_url'].includes(k)} type={k==='event_date'||k==='deadline'?'date':'text'} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})} placeholder={k==='registration_url'?'https://...':''}/>}</label>)}</div><label>Hackathon poster (optional, max 2 MB)<input type="file" accept="image/*" onChange={selectPoster}/><small className="muted">Choose an image from this device. Maximum file size: 2 MB.</small></label>{posterError&&<div className="error">{posterError}</div>}{form.poster_url&&<div className="poster-preview"><img src={form.poster_url} alt="Selected hackathon poster preview" decoding="async"/><button type="button" className="btn secondary small" onClick={()=>{setForm({...form,poster_url:''});setPosterError('')}}>Remove poster</button></div>}<label>Description<textarea rows="5" required value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label><div className="form-actions"><button type="button" className="btn secondary" onClick={()=>{setShow(false);setEditingId(null)}}>Cancel</button><button className="btn primary">{editingId?'Save changes':'Publish hackathon'}</button></div></form>}<div className="stats-row"><Stat icon={<LayoutDashboard/>} label="Total listings" value={items.length}/><Stat icon={<Eye/>} label="Total views" value={items.reduce((a,b)=>a+(b.views||0),0)}/><Stat icon={<MousePointerClick/>} label="Link clicks" value={items.reduce((a,b)=>a+(b.link_clicks||0),0)}/></div><h2 className="list-title">Hackathons</h2>{items.length?<div className="table-wrap"><table><thead><tr><th>Hackathon</th><th>Status</th><th>Views</th><th>Link clicks</th><th>Actions</th></tr></thead><tbody>{items.map(h=><tr key={h.id}><td><strong>{h.title}</strong><small>{h.category}</small></td><td><span className={`status ${h.status}`}>{h.status}</span></td><td>{h.views}</td><td>{h.link_clicks}</td><td className="row-actions"><button className="btn secondary small" onClick={()=>startEdit(h)}>Edit</button><button className="btn danger small" onClick={()=>setDeleteTarget(h)}>Delete</button></td></tr>)}</tbody></table></div>:<div className="empty-panel"><h3>No hackathons yet</h3><p>Post a hackathon to show it on the student home page.</p></div>}{deleteTarget&&<ConfirmDialog title="Delete hackathon?" message={`Delete “${deleteTarget.title}” and its student interest submissions? This cannot be undone.`} confirmLabel={deleteBusy?'Deleting...':'Delete hackathon'} busy={deleteBusy} onCancel={()=>setDeleteTarget(null)} onConfirm={remove}/>}</main>;
 }
 function Stat({icon,label,value}){return <div className="stat-card"><span>{icon}</span><div><strong>{value}</strong><small>{label}</small></div></div>}
+const interestPageSize=50;
+
 export function Admin({auth}){
-  const [interests,setInterests]=useState([]),[msg,setMsg]=useState(''),[hackathonFilter,setHackathonFilter]=useState(''),[deleteTarget,setDeleteTarget]=useState(null),[deleteBusy,setDeleteBusy]=useState(false);
-  async function loadInterests(){try{setInterests(await api('/api/admin/interests'))}catch(e){setMsg(e.message)}}
+  const [page,setPage]=useState(0);
+  const [hackathonFilter,setHackathonFilter]=useState('');
+  const [hackathonNames,setHackathonNames]=useState([]);
+  const [results,setResults]=useState(null);
+  const [loadError,setLoadError]=useState('');
+  const [refresh,setRefresh]=useState(0);
+  const [msg,setMsg]=useState('');
+  const [deleteTarget,setDeleteTarget]=useState(null);
+  const [deleteBusy,setDeleteBusy]=useState(false);
+  const isAdmin=auth.user?.role==='admin';
+
+  useEffect(()=>{
+    if(!isAdmin)return;
+    const controller=new AbortController();
+    const params=new URLSearchParams({limit:interestPageSize,offset:page*interestPageSize});
+    if(hackathonFilter)params.set('hackathon_title',hackathonFilter);
+    setResults(null);
+    setLoadError('');
+    api(`/api/admin/interests?${params}`,{signal:controller.signal,cache:'no-store'}).then(data=>{
+      if(controller.signal.aborted)return;
+      setHackathonNames(data.hackathon_names);
+      if(hackathonFilter && !data.hackathon_names.includes(hackathonFilter)){
+        setHackathonFilter('');
+        setPage(0);
+      }else if(page>0 && !data.items.length){
+        setPage(current=>current-1);
+      }else{
+        setResults(data);
+      }
+    }).catch(reason=>{
+      if(!controller.signal.aborted)setLoadError(reason.message);
+    });
+    return ()=>controller.abort();
+  },[isAdmin,page,hackathonFilter,refresh]);
+
   async function deleteInterest(){
     if(!deleteTarget)return;
-    setDeleteBusy(true);setMsg('');
+    setDeleteBusy(true);
+    setMsg('');
     try{
       await api(`/api/admin/interests/${encodeURIComponent(deleteTarget.submission_id)}`,{method:'DELETE'});
-      const remaining=interests.filter(i=>i.submission_id!==deleteTarget.submission_id);
-      setInterests(remaining);
-      if(hackathonFilter&&!remaining.some(i=>i.hackathon_title===hackathonFilter))setHackathonFilter('');
-      setMsg('Student interest entry deleted.');setDeleteTarget(null);
-    }catch(e){setMsg(e.message)}finally{setDeleteBusy(false)}
+      if(results.items.length===1 && page>0)setPage(current=>current-1);
+      setRefresh(current=>current+1);
+      setMsg('Student interest entry deleted.');
+      setDeleteTarget(null);
+    }catch(reason){
+      setMsg(reason.message);
+    }finally{
+      setDeleteBusy(false);
+    }
   }
-  useEffect(()=>{if(auth.user?.role==='admin')loadInterests()},[]);
-  if(!auth.user||auth.user.role!=='admin')return <NeedRole role="admin"/>;
-  const hackathonNames=[...new Set(interests.map(i=>i.hackathon_title).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
-  const visibleInterests=hackathonFilter?interests.filter(i=>i.hackathon_title===hackathonFilter):interests;
-  return <main className="page"><div className="dash-head"><div><div className="eyebrow">PLATFORM CONTROL</div><h1 className="page-title">Admin <em>dashboard.</em></h1><p className="page-sub">Publish events and review student interest.</p></div><Link className="btn primary" to="/organiser">Post a hackathon <Plus size={16}/></Link></div>{msg&&<div className="notice">{msg}</div>}<Link className="btn secondary" to="/admin/admins">Manage admin accounts</Link><h2 className="list-title">Student interest</h2><p className="muted">Contact details are shown only to the platform admin.</p>{interests.length>0&&<div className="filters"><label>Filter by hackathon<select value={hackathonFilter} onChange={e=>setHackathonFilter(e.target.value)}><option value="">All hackathons</option>{hackathonNames.map(name=><option key={name} value={name}>{name}</option>)}</select></label></div>}{visibleInterests.length?<div className="table-wrap"><table><thead><tr><th>Student ID</th><th>Student</th><th>Email</th><th>Phone</th><th>Department</th><th>Year</th><th>Hackathon</th><th>Submitted</th><th>Actions</th></tr></thead><tbody>{visibleInterests.map(i=><tr key={i.submission_id}><td>{i.student_unique_id||'Not provided'}</td><td>{i.student_name}</td><td>{i.email}</td><td>{i.phone}</td><td>{i.department||'Not provided'}</td><td>{i.year||'Not provided'}</td><td>{i.hackathon_title}</td><td>{i.created_at?new Date(i.created_at).toLocaleDateString():'?'}</td><td><button className="btn danger small" onClick={()=>setDeleteTarget(i)}>Delete</button></td></tr>)}</tbody></table></div>:<div className="empty-panel"><h3>{interests.length?'No student interest for this hackathon':'No student interest yet'}</h3><p>{interests.length?'Choose another hackathon or select All hackathons.':'Student details submitted for external registration will appear here.'}</p></div>}{deleteTarget&&<ConfirmDialog title="Delete student interest?" message={`Delete ${deleteTarget.student_name}'s interest entry for ${deleteTarget.hackathon_title}? This will remove their saved contact details from the admin interest list.`} confirmLabel={deleteBusy?'Deleting...':'Delete entry'} busy={deleteBusy} onCancel={()=>setDeleteTarget(null)} onConfirm={deleteInterest}/>}</main>;
+  if(!isAdmin)return <NeedRole role="admin"/>;
+  return <main className="page"><div className="dash-head"><div><div className="eyebrow">PLATFORM CONTROL</div><h1 className="page-title">Admin <em>dashboard.</em></h1><p className="page-sub">Publish events and review student interest.</p></div><Link className="btn primary" to="/organiser">Post a hackathon <Plus size={16}/></Link></div>{msg&&<div className="notice">{msg}</div>}<Link className="btn secondary" to="/admin/admins">Manage admin accounts</Link><h2 className="list-title">Student interest</h2><p className="muted">Contact details are shown only to the platform admin.</p>
+    {hackathonNames.length>0&&<div className="filters"><label>Filter by hackathon
+      <select value={hackathonFilter} onChange={event=>{setHackathonFilter(event.target.value);setPage(0);}}>
+        <option value="">All hackathons</option>
+        {hackathonNames.map(name=><option key={name} value={name}>{name}</option>)}
+      </select>
+    </label></div>}
+    {loadError&&<div className="notice" role="alert">{loadError} <button className="btn secondary small" onClick={()=>setRefresh(current=>current+1)}>Try again</button></div>}
+    {!results&&!loadError&&<p className="muted" role="status">Loading student details...</p>}
+    {results&&results.items.length===0&&<div className="empty-panel"><h3>No student interest yet</h3><p>Student details submitted for external registration will appear here.</p></div>}
+    {results&&results.items.length>0&&<>
+      <div className="table-wrap"><table><thead><tr><th>Student ID</th><th>Student</th><th>Email</th><th>Phone</th><th>Department</th><th>Year</th><th>Hackathon</th><th>Submitted</th><th>Actions</th></tr></thead><tbody>{results.items.map(student=><tr key={student.submission_id}><td>{student.student_unique_id||'Not provided'}</td><td>{student.student_name}</td><td>{student.email}</td><td>{student.phone}</td><td>{student.department||'Not provided'}</td><td>{student.year||'Not provided'}</td><td>{student.hackathon_title}</td><td>{student.created_at?new Date(student.created_at).toLocaleDateString():'?'}</td><td><button className="btn danger small" onClick={()=>setDeleteTarget(student)}>Delete</button></td></tr>)}</tbody></table></div>
+      {(page>0||results.has_more)&&<div className="form-actions">
+        <button className="btn secondary small" disabled={page===0} onClick={()=>setPage(current=>current-1)}>Previous</button>
+        <span className="muted">Page {page+1}</span>
+        <button className="btn secondary small" disabled={!results.has_more} onClick={()=>setPage(current=>current+1)}>Next</button>
+      </div>}
+    </>}
+    {deleteTarget&&<ConfirmDialog title="Delete student interest?" message={`Delete ${deleteTarget.student_name}'s interest entry for ${deleteTarget.hackathon_title}? This will remove their saved contact details from the admin interest list.`} confirmLabel={deleteBusy?'Deleting...':'Delete entry'} busy={deleteBusy} onCancel={()=>setDeleteTarget(null)} onConfirm={deleteInterest}/>}
+  </main>;
 }
 export function AdminAccounts({auth}){
   const [admins,setAdmins]=useState([]),[form,setForm]=useState({name:'',email:'',password:''}),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[passwordTarget,setPasswordTarget]=useState(null),[newPassword,setNewPassword]=useState(''),[confirmPassword,setConfirmPassword]=useState(''),[showNewPassword,setShowNewPassword]=useState(false),[passwordBusy,setPasswordBusy]=useState(false),[deleteConfirmOpen,setDeleteConfirmOpen]=useState(false),[deleteOpen,setDeleteOpen]=useState(false),[deletePassword,setDeletePassword]=useState(''),[deletePhrase,setDeletePhrase]=useState(''),[showDeletePassword,setShowDeletePassword]=useState(false),[deleteBusy,setDeleteBusy]=useState(false);

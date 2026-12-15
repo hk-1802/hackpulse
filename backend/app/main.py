@@ -8,20 +8,53 @@ from pydantic import BaseModel, EmailStr, Field, HttpUrl, field_validator
 from sqlalchemy.orm import Session, load_only
 from sqlalchemy import func, case, cast, literal, select, String, text, inspect, Text as SQLText
 from sqlalchemy.exc import IntegrityError
-from .database import Base, engine, get_db, SessionLocal
+from .database import Base, engine, get_db
 from .models import User, Hackathon, Engagement, HackathonInterest
 from .security import hash_password, verify_password, create_token, get_current_user, get_optional_user, require_roles
 
-Base.metadata.create_all(bind=engine)
-interest_columns = {column["name"] for column in inspect(engine).get_columns("hackathon_interests")}
-for column_name, column_type in (("student_unique_id", "VARCHAR(120)"), ("department", "VARCHAR(100) NOT NULL DEFAULT ''"), ("year", "VARCHAR(30) NOT NULL DEFAULT ''")):
-    if column_name not in interest_columns:
-        with engine.begin() as connection:
-            connection.execute(text(f"ALTER TABLE hackathon_interests ADD COLUMN {column_name} {column_type}"))
-hackathon_columns = {column["name"]: column for column in inspect(engine).get_columns("hackathons")}
-if engine.dialect.name == "postgresql" and "poster_url" in hackathon_columns and not isinstance(hackathon_columns["poster_url"]["type"], SQLText):
+PUBLIC_EVENT_CACHE = "public, max-age=15, s-maxage=30, stale-while-revalidate=30"
+INTEREST_COLUMNS = {
+    "student_unique_id": "VARCHAR(120)",
+    "department": "VARCHAR(100) NOT NULL DEFAULT ''",
+    "year": "VARCHAR(30) NOT NULL DEFAULT ''",
+}
+
+
+def postgres_schema_ready(connection):
+    columns = connection.execute(text("""
+        SELECT table_name, column_name, data_type
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name IN ('users', 'hackathons', 'engagements', 'hackathon_interests')
+    """))
+    types = {(table, column): data_type for table, column, data_type in columns}
+    return (
+        all((table, "id") in types for table in Base.metadata.tables)
+        and all(("hackathon_interests", column) in types for column in INTEREST_COLUMNS)
+        and types.get(("hackathons", "poster_url")) == "text"
+    )
+
+
+def initialize_schema():
     with engine.begin() as connection:
-        connection.execute(text("ALTER TABLE hackathons ALTER COLUMN poster_url TYPE TEXT"))
+        postgres = connection.dialect.name == "postgresql"
+        if postgres:
+            if postgres_schema_ready(connection):
+                return
+            connection.execute(text("SELECT pg_advisory_xact_lock(hashtext('hackpulse_schema'))"))
+        Base.metadata.create_all(bind=connection)
+        inspector = inspect(connection)
+        existing = {column["name"] for column in inspector.get_columns("hackathon_interests")}
+        for name, column_type in INTEREST_COLUMNS.items():
+            if name not in existing:
+                connection.execute(text(f"ALTER TABLE hackathon_interests ADD COLUMN {name} {column_type}"))
+        if postgres:
+            columns = {column["name"]: column["type"] for column in inspector.get_columns("hackathons")}
+            if "poster_url" in columns and not isinstance(columns["poster_url"], SQLText):
+                connection.execute(text("ALTER TABLE hackathons ALTER COLUMN poster_url TYPE TEXT"))
+
+
+initialize_schema()
 app = FastAPI(title="HackPulse API", version="1.0.0", description="College hackathon discovery and broadcasting platform")
 origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if origin.strip()]
 if "capacitor://localhost" not in origins:
@@ -120,7 +153,7 @@ def verify_interest_access(hackathon_id, token, db):
     if not token:
         raise HTTPException(403, "Submit the student details form to view this hackathon")
     token_hash = hashlib.sha256(token.encode()).hexdigest()
-    interest = db.query(HackathonInterest).filter_by(hackathon_id=hackathon_id, access_token_hash=token_hash).first()
+    interest = db.query(HackathonInterest.id).filter_by(hackathon_id=hackathon_id, access_token_hash=token_hash).first()
     if not interest:
         raise HTTPException(403, "Student details are required to view this hackathon")
     return interest
@@ -147,6 +180,7 @@ def me(user: User = Depends(get_current_user)): return user_out(user)
 
 @app.get("/api/hackathons")
 def list_hackathons(
+    response: Response,
     q: str | None = None,
     category: str | None = None,
     mode: str | None = None,
@@ -155,6 +189,8 @@ def list_hackathons(
     include_registration_count: bool = True,
     db: Session = Depends(get_db),
 ):
+    if not include_registration_count and not q:
+        response.headers["Cache-Control"] = PUBLIC_EVENT_CACHE
     registration_count = select(func.count(HackathonInterest.id)).where(HackathonInterest.hackathon_id==Hackathon.id).scalar_subquery().label("registration_count")
     query = db.query(Hackathon, public_poster_url_expression().label("poster_url")).options(load_only(Hackathon.id,Hackathon.title,Hackathon.description,Hackathon.category,Hackathon.organiser_name,Hackathon.event_date,Hackathon.deadline,Hackathon.mode)).filter(Hackathon.status=="approved")
     if include_registration_count:
@@ -183,35 +219,48 @@ def list_hackathons(
     return [hack_card_out(h, poster_url) for h, poster_url in query.all()]
 
 @app.post("/api/hackathons/{hackathon_id}/interest")
-def create_interest(hackathon_id: int, payload: InterestIn, db: Session = Depends(get_db)):
-    h=db.get(Hackathon,hackathon_id)
-    if not h or h.status!="approved": raise HTTPException(404,"Hackathon not found")
+def create_interest(
+    hackathon_id: int,
+    payload: InterestIn,
+    response: Response,
+    continue_to_registration: bool = False,
+    db: Session = Depends(get_db),
+    user: User | None = Depends(get_optional_user),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    registration_url = approved_registration_url(db, hackathon_id)
     if not payload.consent: raise HTTPException(400,"Consent is required to continue")
     student_unique_id=payload.student_unique_id.strip().upper()
-    lock_hackathon_student_id(db,h.id,student_unique_id)
-    existing=db.query(HackathonInterest.id).filter(HackathonInterest.hackathon_id==h.id,func.upper(HackathonInterest.student_unique_id)==student_unique_id).first()
-    if existing:
+    lock_hackathon_student_id(db, hackathon_id, student_unique_id)
+    existing = db.query(HackathonInterest.id).filter(
+        HackathonInterest.hackathon_id == hackathon_id,
+        func.upper(HackathonInterest.student_unique_id) == student_unique_id,
+    )
+    if existing.first():
         db.rollback()
         raise HTTPException(409,"This college student ID is already registered for this hackathon")
     token=secrets.token_urlsafe(32)
-    interest=HackathonInterest(unique_id=str(uuid.uuid4()),access_token_hash=hashlib.sha256(token.encode()).hexdigest(),hackathon_id=h.id,student_name=payload.student_name.strip(),email=str(payload.email).lower(),phone=payload.phone.strip(),student_unique_id=student_unique_id,department=payload.department.strip(),year=payload.year.strip())
+    interest=HackathonInterest(unique_id=str(uuid.uuid4()),access_token_hash=hashlib.sha256(token.encode()).hexdigest(),hackathon_id=hackathon_id,student_name=payload.student_name.strip(),email=str(payload.email).lower(),phone=payload.phone.strip(),student_unique_id=student_unique_id,department=payload.department.strip(),year=payload.year.strip())
     db.add(interest)
+    receipt = {"student_unique_id": student_unique_id, "access_token": token}
+    if continue_to_registration:
+        record_registration_click(db, hackathon_id, user)
+        receipt["url"] = registration_url
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
-        existing=db.query(HackathonInterest.id).filter(HackathonInterest.hackathon_id==h.id,func.upper(HackathonInterest.student_unique_id)==student_unique_id).first()
-        if existing:
+        if existing.first():
             raise HTTPException(409,"This college student ID is already registered for this hackathon")
         raise
-    db.refresh(interest)
-    return {"student_unique_id":interest.student_unique_id,"access_token":token}
+    return receipt
 
 @app.get("/api/hackathons/{hackathon_id}")
-def get_hackathon(hackathon_id: int, db: Session = Depends(get_db)):
+def get_hackathon(hackathon_id: int, response: Response, db: Session = Depends(get_db)):
     row=db.query(Hackathon,public_poster_url_expression().label("poster_url")).options(load_only(Hackathon.id,Hackathon.title,Hackathon.description,Hackathon.category,Hackathon.organiser_name,Hackathon.event_date,Hackathon.deadline,Hackathon.mode,Hackathon.venue,Hackathon.eligibility,Hackathon.team_size,Hackathon.prize,Hackathon.registration_url,Hackathon.status,Hackathon.owner_id)).filter(Hackathon.id==hackathon_id,Hackathon.status=="approved").first()
     if not row: raise HTTPException(404,"Hackathon not found")
     h,poster_url=row
+    response.headers["Cache-Control"] = PUBLIC_EVENT_CACHE
     data=hack_out(h,db,include_poster=False)
     data["poster_url"] = poster_url
     data.pop("registration_url",None)
@@ -231,7 +280,7 @@ def get_hackathon_poster(hackathon_id: int, db: Session = Depends(get_db)):
     except (binascii.Error, ValueError):
         raise HTTPException(404,"Hackathon poster not found")
     media_type=header[5:].split(";",1)[0].lower()
-    return Response(image, media_type=media_type, headers={"Cache-Control":"public, max-age=3600", "X-Content-Type-Options":"nosniff"})
+    return Response(image, media_type=media_type, headers={"Cache-Control":"public, max-age=3600, s-maxage=3600", "X-Content-Type-Options":"nosniff"})
 
 @app.post("/api/hackathons/{hackathon_id}/track/{event_type}")
 def track(hackathon_id: int, event_type: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
@@ -242,14 +291,26 @@ def track(hackathon_id: int, event_type: str, db: Session = Depends(get_db), use
     db.add(Engagement(hackathon_id=h.id,user_id=user.id if user.analytics_consent else None,event_type=event_type)); db.commit()
     return {"ok":True,"message":"Engagement recorded"}
 
+def approved_registration_url(db, hackathon_id):
+    url = db.query(Hackathon.registration_url).filter_by(id=hackathon_id, status="approved").scalar()
+    if not url:
+        raise HTTPException(404, "Hackathon not found")
+    return url
+
+
+def record_registration_click(db, hackathon_id, user):
+    user_id = user.id if user and user.analytics_consent else None
+    db.add(Engagement(hackathon_id=hackathon_id, user_id=user_id, event_type="click"))
+
+
 @app.get("/api/hackathons/{hackathon_id}/go")
-def go_to_registration(hackathon_id: int, db: Session = Depends(get_db), user: User | None = Depends(get_optional_user), interest_token: str | None = Header(default=None, alias="X-Interest-Token")):
-    h=db.get(Hackathon,hackathon_id)
-    if not h or h.status!="approved": raise HTTPException(404,"Hackathon not found")
-    verify_interest_access(h.id, interest_token, db)
-    # Anonymous clicks are not associated with an identity. Logged-in opted-in students can use track first.
-    db.add(Engagement(hackathon_id=h.id,user_id=user.id if user and user.analytics_consent else None,event_type="click")); db.commit()
-    return {"url":h.registration_url}
+def go_to_registration(hackathon_id: int, response: Response, db: Session = Depends(get_db), user: User | None = Depends(get_optional_user), interest_token: str | None = Header(default=None, alias="X-Interest-Token")):
+    response.headers["Cache-Control"] = "private, no-store"
+    url = approved_registration_url(db, hackathon_id)
+    verify_interest_access(hackathon_id, interest_token, db)
+    record_registration_click(db, hackathon_id, user)
+    db.commit()
+    return {"url": url}
 
 @app.post("/api/organiser/hackathons")
 def create_hackathon(payload: HackathonIn, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
@@ -287,9 +348,39 @@ def pending(db: Session = Depends(get_db), user: User = Depends(require_roles("a
     return [hack_out(h,db) for h in db.query(Hackathon).filter(Hackathon.status=="pending").all()]
 
 @app.get("/api/admin/interests")
-def admin_interests(db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):
-    rows=db.query(HackathonInterest).order_by(HackathonInterest.created_at.desc()).all()
-    return [{"submission_id":i.unique_id,"student_unique_id":i.student_unique_id,"student_name":i.student_name,"email":i.email,"phone":i.phone,"department":i.department,"year":i.year,"hackathon_id":i.hackathon_id,"hackathon_title":i.hackathon.title,"created_at":i.created_at.isoformat() if i.created_at else None} for i in rows]
+def admin_interests(
+    response: Response,
+    limit: int | None = Query(default=None, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    hackathon_title: str | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin")),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    query = db.query(
+        HackathonInterest.unique_id.label("submission_id"),
+        HackathonInterest.student_unique_id,
+        HackathonInterest.student_name,
+        HackathonInterest.email,
+        HackathonInterest.phone,
+        HackathonInterest.department,
+        HackathonInterest.year,
+        HackathonInterest.hackathon_id,
+        Hackathon.title.label("hackathon_title"),
+        HackathonInterest.created_at,
+    ).join(HackathonInterest.hackathon)
+    if hackathon_title:
+        query = query.filter(Hackathon.title == hackathon_title)
+    query = query.order_by(HackathonInterest.created_at.desc(), HackathonInterest.id.desc()).offset(offset)
+    if limit is None:
+        return [dict(row._mapping) for row in query]
+    rows = query.limit(limit + 1).all()
+    titles = db.query(Hackathon.title).filter(Hackathon.interests.any()).distinct().order_by(Hackathon.title)
+    return {
+        "items": [dict(row._mapping) for row in rows[:limit]],
+        "has_more": len(rows) > limit,
+        "hackathon_names": [title for title, in titles],
+    }
 
 @app.delete("/api/admin/interests/{submission_id}")
 def delete_admin_interest(submission_id: str, db: Session = Depends(get_db), user: User = Depends(require_roles("admin"))):

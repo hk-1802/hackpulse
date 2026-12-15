@@ -1,5 +1,20 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["bom1"],
+  "headers": [
+    {
+      "source": "/",
+      "headers": [
+        { "key": "Link", "value": "</api/hackathons?limit=3&include_registration_count=false>; rel=preload; as=fetch; crossorigin=anonymous" }
+      ]
+    },
+    {
+      "source": "/explore",
+      "headers": [
+        { "key": "Link", "value": "</api/hackathons?include_registration_count=false>; rel=preload; as=fetch; crossorigin=anonymous" }
+      ]
+    }
+  ],
   "services": {
     "frontend": {
       "root": "frontend/",
