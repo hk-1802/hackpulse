@@ -13,7 +13,32 @@ const AdminAccounts=lazy(()=>import('./AdminPages.jsx').then(module=>({default:m
 function RouteLoading(){return <main className="page" role="status">Loading page...</main>}
 
 function useAuth(){const[user,setUser]=useState(()=>JSON.parse(localStorage.getItem('hp_user')||'null'));function setSession(d){localStorage.setItem('hp_token',d.access_token);localStorage.setItem('hp_user',JSON.stringify(d.user));setUser(d.user)}function logout(){localStorage.removeItem('hp_token');localStorage.removeItem('hp_user');setUser(null)}return{user,setSession,logout}}
-function App(){const auth=useAuth();return <><Header auth={auth}/><Suspense fallback={<RouteLoading/>}><RoutesView auth={auth}/></Suspense><footer>Sri Ramachandra Faculty of Engineering & Technology <span>•</span> HackPulse</footer></>}
+function App(){
+  const auth=useAuth();
+  return <>
+    <Header auth={auth}/>
+    <div><Suspense fallback={<RouteLoading/>}><RoutesView auth={auth}/></Suspense></div>
+    <Footer/>
+  </>;
+}
+
+const contacts=[
+  {name:'Harsha',phone:'+919886959537'},
+  {name:'Pratiksha',phone:'+918838588422'},
+  {name:'Madhav',phone:'+919360989726'}
+];
+
+function Footer(){
+  return <footer>
+    <h2>For any query, contact us</h2>
+    <address className="footer-contacts">
+      {contacts.map(({name,phone})=>(
+        <a key={phone} href={`tel:${phone}`}><strong>{name}</strong> <span>{phone}</span></a>
+      ))}
+    </address>
+    Sri Ramachandra Faculty of Engineering & Technology <span>•</span> HackPulse
+  </footer>;
+}
 function Header({auth}){const[open,setOpen]=useState(false),[signoutConfirm,setSignoutConfirm]=useState(false);const navigate=useNavigate();return <><header className="topbar"><Link to="/" className="brand"><span className="brandmark"><Zap size={19} fill="currentColor"/></span>hack<span>pulse</span></Link><button className="mobile-menu" onClick={()=>setOpen(!open)}>{open?<X/>:<Menu/>}</button><nav className={open?'nav open':'nav'}><Link to="/explore" onClick={()=>setOpen(false)}>Explore</Link>{auth.user?.role==='admin'&&<Link to="/organiser">Post hackathons</Link>}{auth.user?.role==='admin'&&<Link to="/admin">Admin</Link>}{auth.user?<><span className="nav-user">{auth.user.name.split(' ')[0]}</span><button className="btn ghost small" onClick={()=>setSignoutConfirm(true)}><LogOut size={15}/> Sign out</button></>:<><Link to="/login">Log in</Link></>}</nav></header>{signoutConfirm&&<ConfirmDialog title="Sign out?" message="Are you sure you want to sign out of your HackPulse account?" confirmLabel="Sign out" onCancel={()=>setSignoutConfirm(false)} onConfirm={()=>{auth.logout();setSignoutConfirm(false);setOpen(false);navigate('/')}}/>}</>}
 function RoutesView({auth}){
   const path=useLocation().pathname;
